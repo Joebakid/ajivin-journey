@@ -15,8 +15,20 @@ import PanicButton from '@/app/components/PanicButton';
 import AutoRefresh from '@/app/components/AutoRefresh';
 import { ensureAllTables } from '@/app/actions/ensure';
 import { cancelTripAction, startTripAction, endTripAction } from '@/app/actions/trip';
+import { handleLogoutAction } from '@/app/actions/login';
 
 const ITEMS_PER_PAGE = 8;
+
+let banColumnEnsured = false;
+async function ensureBanColumn() {
+  if (banColumnEnsured) return;
+  try {
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned BOOLEAN DEFAULT FALSE`;
+    banColumnEnsured = true;
+  } catch {
+    /* ignore if already exists */
+  }
+}
 
 function statusClasses(status: string) {
   if (status === 'Completed') return 'bg-green-50 text-[#0a7337] border-green-200';
@@ -72,12 +84,15 @@ async function submitJourneyRequest(formData: FormData) {
   const driverId = parseInt(driverIdRaw, 10);
   if (!driverId || isNaN(driverId)) return;
 
+  await ensureBanColumn();
+  const statusRows = await sql`SELECT COALESCE(is_banned, FALSE) AS is_banned FROM users WHERE id = ${driverId} LIMIT 1`;
+  if (statusRows[0]?.is_banned) return;
+
   const destination = formData.get('destination') as string;
   const vehicle = formData.get('vehicle') as string;
   const purpose = formData.get('purpose') as string;
 
   try {
-    // The two inserts are independent, so run them together
     await Promise.all([
       sql`
         INSERT INTO trips (driver_id, destination, status, created_at)
@@ -125,6 +140,12 @@ async function handleEndTrip(formData: FormData) {
   await endTripAction(formData);
 }
 
+async function signOutBannedDriver(formData: FormData) {
+  'use server';
+  const driverId = parseInt(formData.get('driver_id') as string, 10);
+  await handleLogoutAction(Number.isNaN(driverId) ? undefined : driverId);
+}
+
 async function DriverDashboardContent({
   activeView,
   currentPage,
@@ -142,6 +163,7 @@ async function DriverDashboardContent({
 
   // Runs once per server instance (memoized), not on every request
   await ensureAllTables();
+  await ensureBanColumn();
 
   const offset = (currentPage - 1) * ITEMS_PER_PAGE;
 
@@ -152,9 +174,11 @@ async function DriverDashboardContent({
   const isHistory = activeView === 'history';
   const isExpenses = activeView === 'expenses';
 
-  // Always needed for auth
+  // Always needed for auth & ban check
   const userPromise = sql`
-    SELECT id, name, phone, license_number, role FROM users WHERE id = ${driverId}
+    SELECT id, name, phone, license_number, role, COALESCE(is_banned, FALSE) AS is_banned
+    FROM users
+    WHERE id = ${driverId}
   `;
 
   const tripPromise = needsTripData
@@ -167,7 +191,6 @@ async function DriverDashboardContent({
       `
     : Promise.resolve([]);
 
-  // Manager is only needed for the chat view (was fetched on every page)
   const managerPromise = isChat
     ? sql`SELECT id, name, role, phone FROM users WHERE role = 'manager' ORDER BY id ASC LIMIT 1`
     : Promise.resolve([]);
@@ -183,7 +206,6 @@ async function DriverDashboardContent({
     ? sql`SELECT id, name, role, phone FROM users WHERE id <> ${driverId} ORDER BY name ASC`
     : Promise.resolve([]);
 
-  // History: paginate in SQL, only the current page is transferred
   const driverHistoryPromise = isHistory
     ? sql`
         SELECT id, destination, status, fasttrack_code, created_at,
@@ -195,7 +217,6 @@ async function DriverDashboardContent({
       `
     : Promise.resolve([]);
 
-  // Expenses: paginate in SQL, with true totals computed by the database
   const driverExpensesPromise = isExpenses
     ? sql`
         SELECT x.*,
@@ -248,6 +269,53 @@ async function DriverDashboardContent({
   if (userRole === 'staff') redirect('/dashboard/staff');
   if (userRole !== 'driver') redirect('/login');
 
+  // If the driver has been banned, lock them out and show a clear notice
+  if (currentUser.is_banned) {
+    return (
+      <div className="w-full min-h-[70vh] flex items-center justify-center p-4 sm:p-6">
+        <div className="max-w-md w-full bg-white rounded-[24px] p-8 shadow-[0_8px_30px_rgb(220,38,38,0.12)] border-2 border-red-200 text-center space-y-5">
+          <div className="mx-auto w-14 h-14 rounded-full bg-red-100 text-red-600 flex items-center justify-center">
+            <svg
+              xmlns="http://www.w3.org/2000/svg"
+              width="28"
+              height="28"
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            >
+              <circle cx="12" cy="12" r="10" />
+              <line x1="4.93" y1="4.93" x2="19.07" y2="19.07" />
+            </svg>
+          </div>
+          <div className="space-y-2">
+            <span className="inline-block text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-1 rounded-full bg-red-600 text-white">
+              Account Banned
+            </span>
+            <h2 className="text-2xl font-bold text-gray-900 tracking-tight">
+              Your account has been banned
+            </h2>
+            <p className="text-sm text-gray-600 leading-relaxed">
+              Hi {currentUser.name}, management has restricted your access to the platform. You can
+              no longer log in or perform trips until your account is reinstated.
+            </p>
+          </div>
+          <form action={signOutBannedDriver}>
+            <input type="hidden" name="driver_id" value={driverId} />
+            <button
+              type="submit"
+              className="w-full bg-red-600 hover:bg-red-700 text-white font-semibold py-3.5 rounded-2xl text-sm transition-all active:scale-95 cursor-pointer"
+            >
+              Sign Out
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   const driver = currentUser;
   const currentTrip = tripResult[0] || null;
   const manager = managerResult[0] || {
@@ -259,7 +327,6 @@ async function DriverDashboardContent({
   const vehicles = vehiclesResult as any[];
   const activeVehicle = vehicles.find((v) => v.is_active) || vehicles[0] || null;
 
-  // Already one page of rows each; totals come from the window functions
   const paginatedTrips = driverHistoryResult as any[];
   const paginatedExpenses = driverExpensesResult as any[];
 
@@ -274,7 +341,6 @@ async function DriverDashboardContent({
     ? `${activeVehicle.model} (${activeVehicle.plate_number})`
     : driver.license_number || '';
 
-  // A trip that is in transit: the live tracker should be running for it
   const tripInTransit = Boolean(
     currentTrip && (currentTrip.is_started || currentTrip.status === 'En Route')
   );
@@ -308,8 +374,6 @@ async function DriverDashboardContent({
               />
             </div>
 
-            {/* Keeps the live GPS broadcast running while the driver is on this page,
-                so managers can follow the vehicle during an emergency. */}
             {tripInTransit && currentTrip && (
               <div className="space-y-2 text-left">
                 <p className="text-[11px] font-bold text-red-500 uppercase tracking-widest">
@@ -642,7 +706,7 @@ async function DriverDashboardContent({
 
             {paginatedTrips.length === 0 ? (
               <div className="py-12 text-center text-sm font-medium text-gray-400 border border-dashed border-gray-200 rounded-2xl">
-                You haven't logged any trips yet.
+                You haven&apos;t logged any trips yet.
               </div>
             ) : (
               <div className="space-y-3">
@@ -713,8 +777,6 @@ export default async function DriverDashboardPage({
   const parsedPage = parseInt(resolvedParams.page || '1', 10);
   const currentPage = Number.isNaN(parsedPage) || parsedPage < 1 ? 1 : parsedPage;
 
-  // The key makes Suspense re-show the loader on every tab change,
-  // so taps give instant feedback instead of freezing on the old screen.
   return (
     <Suspense
       key={`${activeView}|${currentPage}`}

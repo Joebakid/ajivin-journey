@@ -17,9 +17,22 @@ import VehicleFleetManager from '@/app/components/VehicleFleetManager';
 import SosAlertCard from '@/app/components/SosAlertCard';
 import BackButton from '@/app/components/BackButton';
 import CallButton from '@/app/components/CallButton';
+import UserModerationControls from './UserModerationControls';
 import { ensureAllTables } from '@/app/actions/ensure';
+import { toggleBanUserAction, deleteUserAction } from '@/app/actions/moderation';
 
 type SearchParams = { userId?: string; tripId?: string; view?: string };
+
+let banColumnEnsured = false;
+async function ensureBanColumn() {
+  if (banColumnEnsured) return;
+  try {
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned BOOLEAN DEFAULT FALSE`;
+    banColumnEnsured = true;
+  } catch {
+    /* ignore if already exists */
+  }
+}
 
 // Format the raw datetime-local string into a readable AM/PM format
 function formatScheduleTime(timeStr: any) {
@@ -126,9 +139,8 @@ async function ManagerDashboardContent({ params }: { params: SearchParams }) {
 
   const needsDrivers = isApprovals || isDispatch || isFleet;
 
-  // Run table setup once per instance, in parallel with nothing else blocking it.
-  // (Best long term: move this to a migration script and delete this line.)
   await ensureAllTables();
+  await ensureBanColumn();
 
   const managerPromise = sql`
     SELECT id, name, email, role, phone FROM users
@@ -157,7 +169,7 @@ async function ManagerDashboardContent({ params }: { params: SearchParams }) {
         LIMIT 1
       `;
 
-  // Drivers only (with busy flag) for approvals / dispatch / fleet
+  // Drivers only (with busy flag) for approvals / dispatch / fleet — exclude banned drivers
   const driversPromise = needsDrivers
     ? sql`
         SELECT u.id, u.name, u.phone, v.plate_number,
@@ -171,7 +183,7 @@ async function ManagerDashboardContent({ params }: { params: SearchParams }) {
           WHERE status IN ('Active', 'En Route')
           ORDER BY driver_id, created_at DESC
         ) at ON at.driver_id = u.id
-        WHERE u.role = 'driver'
+        WHERE u.role = 'driver' AND COALESCE(u.is_banned, FALSE) = FALSE
         ORDER BY u.name ASC
       `
     : Promise.resolve([]);
@@ -180,6 +192,7 @@ async function ManagerDashboardContent({ params }: { params: SearchParams }) {
   const personnelPromise = isPersonnelList
     ? sql`
         SELECT u.id, u.name, u.email, u.role, u.phone, u.license_number, u.is_online, u.last_seen,
+               COALESCE(u.is_banned, FALSE) AS is_banned,
                v.plate_number, v.model AS vehicle_model,
                (at.id IS NOT NULL) AS is_busy,
                at.id AS active_trip_id
@@ -191,13 +204,13 @@ async function ManagerDashboardContent({ params }: { params: SearchParams }) {
           WHERE status IN ('Active', 'En Route')
           ORDER BY driver_id, created_at DESC
         ) at ON at.driver_id = u.id
-        ORDER BY u.is_online DESC, u.role ASC, u.name ASC
+        ORDER BY COALESCE(u.is_banned, FALSE) ASC, u.is_online DESC, u.role ASC, u.name ASC
       `
     : Promise.resolve([]);
 
   // Chat only needs a slim user list
   const chatUsersPromise = isChat
-    ? sql`SELECT id, name, role, phone FROM users WHERE id <> ${authUserId} ORDER BY name ASC`
+    ? sql`SELECT id, name, role, phone FROM users WHERE id <> ${authUserId} AND COALESCE(is_banned, FALSE) = FALSE ORDER BY name ASC`
     : Promise.resolve([]);
 
   const pendingTripsPromise = isApprovals
@@ -213,13 +226,13 @@ async function ManagerDashboardContent({ params }: { params: SearchParams }) {
       `
     : Promise.resolve([]);
 
-  // Dispatch form does not render active trips, so only the active view loads them
   const activeTripRowsPromise = isActive ? loadActiveTrips() : Promise.resolve([]);
 
   // Personnel detail data
   const selectedUserRowsPromise = isPersonnelDetail
     ? sql`
         SELECT u.id, u.name, u.email, u.role, u.phone, u.license_number, u.is_online,
+               COALESCE(u.is_banned, FALSE) AS is_banned,
                v.plate_number, v.model AS vehicle_model
         FROM users u
         LEFT JOIN vehicles v ON v.driver_id = u.id AND v.is_active = TRUE
@@ -246,7 +259,6 @@ async function ManagerDashboardContent({ params }: { params: SearchParams }) {
       `
     : Promise.resolve([]);
 
-  // Comments now limited to this driver's trips (was: latest 100 comments globally)
   const tripCommentsPromise = isPersonnelDetail
     ? sql`
         SELECT c.id, c.trip_id, c.user_name, c.comment, c.rating, c.created_at, t.destination
@@ -553,7 +565,7 @@ async function ManagerDashboardContent({ params }: { params: SearchParams }) {
 
                 <button
                   type="submit"
-                  className="w-full bg-[#0a7337] hover:bg-[#085a2b] text-white font-semibold py-4 rounded-2xl transition-all shadow-[0_4px_14px_rgba(10,115,55,0.2)] active:scale-95 text-sm mt-4"
+                  className="w-full bg-[#0a7337] hover:bg-[#085a2b] text-white font-semibold py-4 rounded-2xl transition-all shadow-[0_4px_14px_rgba(10,115,55,0.2)] active:scale-95 text-sm mt-4 cursor-pointer"
                 >
                   Dispatch Driver Now
                 </button>
@@ -625,7 +637,11 @@ async function ManagerDashboardContent({ params }: { params: SearchParams }) {
                   </div>
                   <CreatePersonnelModal />
                 </div>
-                <LivePersonnelTracker initialPersonnel={personnel as any} />
+                <LivePersonnelTracker
+                  initialPersonnel={personnel as any}
+                  onToggleBan={toggleBanUserAction}
+                  onDeleteUser={deleteUserAction}
+                />
               </>
             ) : (
               <div className="space-y-4">
@@ -635,6 +651,17 @@ async function ManagerDashboardContent({ params }: { params: SearchParams }) {
                   </div>
                   <CallButton phone={selectedUser.phone} name={selectedUser.name} label={`Call ${selectedUser.name?.split(' ')[0] ?? ''}`.trim()} />
                 </div>
+
+                {/* Ban / Unban & Permanent Delete Controls (hidden for managers) */}
+                <UserModerationControls
+                  userId={selectedUser.id}
+                  userName={selectedUser.name}
+                  userRole={selectedUser.role}
+                  isBanned={Boolean(selectedUser.is_banned)}
+                  onToggleBan={toggleBanUserAction}
+                  onDeleteUser={deleteUserAction}
+                />
+
                 <PersonnelActivityViewer
                   key={selectedUser.id}
                   user={selectedUser as any}

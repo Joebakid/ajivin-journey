@@ -1,3 +1,4 @@
+// app/login/page.tsx
 'use client';
 
 import { useState } from 'react';
@@ -40,16 +41,19 @@ export default function LoginPage() {
       {/* Top Notch Navbar — synced with DashboardHamburgerShell */}
       <header className="sticky top-0 z-40 w-full flex justify-center px-3 sm:px-6 pointer-events-none !bg-transparent !border-0 !shadow-none">
         <div className="pointer-events-auto w-full max-w-4xl bg-white border-x border-b border-slate-200 rounded-b-2xl sm:rounded-b-3xl shadow-md px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
-          {/* Left: Brand + Portal Label */}
-          <Link href="/" className="flex items-center gap-3 min-w-0">
+          {/* Left: Brand + Portal Label (div wrapper prevents nested <a> hydration error) */}
+          <div className="flex items-center gap-3 min-w-0">
             <Logo className="w-9 h-9 rounded-lg shrink-0" />
-            <div className="flex items-center gap-2 pl-2 border-l border-slate-200 min-w-0">
+            <Link
+              href="/"
+              className="flex items-center gap-2 pl-2 border-l border-slate-200 min-w-0"
+            >
               <span className="h-2 w-2 rounded-full bg-[#0a7337] shrink-0" />
               <span className="text-sm font-bold text-slate-800 truncate">
                 AJMS Portal
               </span>
-            </div>
-          </Link>
+            </Link>
+          </div>
 
           {/* Right: Back to Home + Theme Toggle */}
           <div className="flex items-center gap-2 sm:gap-3 shrink-0">
@@ -120,7 +124,7 @@ export default function LoginPage() {
                   <div className="flex items-center gap-3 text-xs text-emerald-50">
                     <span className="w-7 h-7 rounded-lg bg-white/10 flex items-center justify-center shrink-0">
                       <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />
+                        <path d="M13 2 3 14h9l-1 8 10-12h-9l-1-8z" />
                       </svg>
                     </span>
                     <span className="font-medium">Instant approvals &amp; direct dispatch</span>

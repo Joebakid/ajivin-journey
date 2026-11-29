@@ -1,3 +1,4 @@
+// app/actions/login.ts
 'use server';
 
 import { sql } from '@/src/lib/db';
@@ -5,6 +6,17 @@ import bcrypt from 'bcryptjs';
 import { redirect } from 'next/navigation';
 import { cookies } from 'next/headers';
 import { revalidatePath } from 'next/cache';
+
+let banColumnEnsured = false;
+async function ensureBanColumn() {
+  if (banColumnEnsured) return;
+  try {
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned BOOLEAN DEFAULT FALSE`;
+    banColumnEnsured = true;
+  } catch {
+    /* ignore if already exists */
+  }
+}
 
 export async function handleLogin(formData: FormData) {
   const email = (formData.get('email') as string)?.trim().toLowerCase();
@@ -17,8 +29,10 @@ export async function handleLogin(formData: FormData) {
   let redirectUrl: string | null = null;
 
   try {
+    await ensureBanColumn();
+
     const userResult = await sql`
-      SELECT id, name, email, role, password_hash 
+      SELECT id, name, email, role, password_hash, COALESCE(is_banned, FALSE) AS is_banned
       FROM users 
       WHERE LOWER(email) = LOWER(${email}) 
       LIMIT 1
@@ -33,6 +47,10 @@ export async function handleLogin(formData: FormData) {
     const isPasswordValid = await bcrypt.compare(password, user.password_hash);
     if (!isPasswordValid) {
       return { error: 'Invalid email address or password.' };
+    }
+
+    if (user.is_banned) {
+      return { error: 'Your account has been banned. Please contact management.' };
     }
 
     await sql`

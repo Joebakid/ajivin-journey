@@ -1,3 +1,4 @@
+// app/actions/auth.ts
 'use server';
 
 import { cookies } from 'next/headers';
@@ -5,6 +6,17 @@ import { redirect } from 'next/navigation';
 import { sql } from '@/src/lib/db';
 
 const SESSION_COOKIE_NAME = 'ajivin_session_id';
+
+let banColumnEnsured = false;
+async function ensureBanColumn() {
+  if (banColumnEnsured) return;
+  try {
+    await sql`ALTER TABLE users ADD COLUMN IF NOT EXISTS is_banned BOOLEAN DEFAULT FALSE`;
+    banColumnEnsured = true;
+  } catch {
+    /* ignore if already exists */
+  }
+}
 
 // Set secure HTTP-only cookie upon login
 export async function createSession(userId: number) {
@@ -19,7 +31,7 @@ export async function createSession(userId: number) {
 }
 
 // Read and verify the authenticated user from the cookie
-export async function getAuthSession(requiredRole?: 'driver' | 'manager') {
+export async function getAuthSession(requiredRole?: 'driver' | 'manager' | 'staff') {
   const cookieStore = await cookies();
   const sessionCookie = cookieStore.get(SESSION_COOKIE_NAME);
 
@@ -31,8 +43,10 @@ export async function getAuthSession(requiredRole?: 'driver' | 'manager') {
   if (isNaN(userId)) return null;
 
   try {
+    await ensureBanColumn();
+
     const rows = await sql`
-      SELECT id, name, email, phone, role, license_number 
+      SELECT id, name, email, phone, role, license_number, COALESCE(is_banned, FALSE) AS is_banned
       FROM users 
       WHERE id = ${userId}
       LIMIT 1
@@ -41,6 +55,10 @@ export async function getAuthSession(requiredRole?: 'driver' | 'manager') {
     if (rows.length === 0) return null;
 
     const user = rows[0];
+    if (user.is_banned) {
+      return null;
+    }
+
     if (requiredRole && user.role !== requiredRole) {
       return null;
     }
