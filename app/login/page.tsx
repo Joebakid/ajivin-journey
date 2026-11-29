@@ -50,7 +50,7 @@ export default function LoginPage() {
             >
               <span className="h-2 w-2 rounded-full bg-[#0a7337] shrink-0" />
               <span className="text-sm font-bold text-slate-800 truncate">
-                AJMS Portal
+                Ajivin Logistics Management System
               </span>
             </Link>
           </div>
@@ -85,11 +85,13 @@ export default function LoginPage() {
 
               {/* Top Brand */}
               <div className="relative z-10 flex items-center gap-3">
-                <div className="p-1.5 bg-white/10 rounded-xl border border-white/15">
+                <div className="p-1.5 bg-white/10 rounded-xl border border-white/15 shrink-0">
                   <Logo className="w-10 h-10 rounded-lg" />
                 </div>
                 <div>
-                  <p className="text-sm font-black tracking-tight leading-none text-white">AJMS</p>
+                  <p className="text-sm font-black tracking-tight leading-tight text-white">
+                    Ajivin Logistics Management System
+                  </p>
                   <p className="text-[10px] text-emerald-200 uppercase tracking-widest font-semibold mt-0.5">
                     Fleet Portal
                   </p>
@@ -144,7 +146,7 @@ export default function LoginPage() {
               {/* Bottom Brand Footer */}
               <div className="relative z-10 pt-4 border-t border-white/15">
                 <p className="text-[10px] font-mono text-emerald-200/80 uppercase tracking-widest">
-                  Ajivin Logistics Management
+                  Ajivin Logistics Management System
                 </p>
               </div>
             </div>

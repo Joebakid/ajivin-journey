@@ -57,11 +57,11 @@ export default function Page() {
                   <Logo className="w-12 h-12 rounded-xl" />
                 </div>
               </div>
-              <h1 className="text-4xl md:text-5xl font-black tracking-tighter text-slate-900">
-                <span className="text-[#0a7337]">AJMS</span> Portal
+              <h1 className="text-3xl sm:text-4xl md:text-5xl font-black tracking-tighter text-slate-900 leading-tight">
+                <span className="text-[#0a7337]">Ajivin Logistics</span> Management System
               </h1>
               <p className="text-slate-500 text-base md:text-lg max-w-lg mx-auto leading-relaxed font-medium">
-                Ajivin Journey Management System. Faster dispatch, live tracking, and safer fleet operations.
+                Faster dispatch, live tracking, and safer fleet operations.
               </p>
             </div>
 
@@ -115,7 +115,7 @@ export default function Page() {
         {/* Footer */}
         <div className="flex flex-col sm:flex-row items-center justify-between gap-2 px-2 text-[11px] font-mono text-slate-400 uppercase tracking-[0.2em]">
           <span>Secure Access Only</span>
-          <span>Ajivin Logistics Management</span>
+          <span>Ajivin Logistics Management System</span>
         </div>
       </GsapReveal>
     </main>
